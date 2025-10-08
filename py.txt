@@ -1,0 +1,2278 @@
+#!/usr/bin/env python3
+# FILE: generate_tasktone.py
+"""
+TaskTone Flutter Project Generator
+Generates complete production-ready Flutter app structure
+Usage: python3 generate_tasktone.py
+"""
+
+import os
+import sys
+
+def create_file(path, content):
+    """Create a file with given content, creating directories if needed."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(content)
+    print(f"✅ Created: {path}")
+
+def main():
+    print("🚀 TaskTone Flutter Project Generator")
+    print("=" * 50)
+    
+    project_name = "tasktone"
+    
+    # Check if directory exists
+    if os.path.exists(project_name):
+        response = input(f"⚠️  Directory '{project_name}' exists. Overwrite? (yes/no): ")
+        if response.lower() != 'yes':
+            print("❌ Cancelled.")
+            sys.exit(0)
+    
+    os.makedirs(project_name, exist_ok=True)
+    os.chdir(project_name)
+    
+    print(f"\n📁 Creating project in: {os.getcwd()}\n")
+    
+    # ==================== PUBSPEC.YAML ====================
+    create_file("pubspec.yaml", """name: tasktone
+description: "Production-ready today-only TODO app with timers, voice notes, and STT"
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+  flutter: '>=3.19.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  
+  # State Management
+  flutter_riverpod: ^2.5.1
+  riverpod_annotation: ^2.3.5
+  
+  # Persistence
+  sqflite: ^2.3.3+1
+  path_provider: ^2.1.3
+  path: ^1.9.0
+  
+  # Audio
+  record: ^5.1.1
+  just_audio: ^0.9.38
+  
+  # Speech-to-Text
+  speech_to_text: ^6.6.2
+  
+  # Notifications & Background
+  flutter_local_notifications: ^17.1.2
+  permission_handler: ^11.3.1
+  
+  # UI
+  google_fonts: ^6.2.1
+  lottie: ^3.1.2
+  intl: ^0.19.0
+  
+  # Utils
+  device_info_plus: ^10.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  
+  flutter_lints: ^4.0.0
+  riverpod_generator: ^2.4.0
+  build_runner: ^2.4.11
+  custom_lint: ^0.6.4
+  riverpod_lint: ^2.3.10
+  mockito: ^5.4.4
+  flutter_native_splash: ^2.4.0
+
+flutter:
+  uses-material-design: true
+  generate: true
+  
+  assets:
+    - assets/lottie/
+    - assets/sounds/
+""")
+
+    # ==================== MAIN.DART ====================
+    create_file("lib/main.dart", """import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+
+import 'src/data/database_helper.dart';
+import 'src/services/notification_service.dart';
+import 'src/services/speech_service.dart';
+import 'src/ui/screens/home_screen.dart';
+import 'src/ui/theme/app_theme.dart';
+import 'src/l10n/l10n.dart';
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  
+  // Initialize core services
+  await DatabaseHelper.instance.database;
+  await NotificationService.instance.initialize();
+  await SpeechService.instance.initialize();
+  
+  // Lock orientation to portrait
+  await SystemChrome.setPreferredOrientations([
+    DeviceOrientation.portraitUp,
+    DeviceOrientation.portraitDown,
+  ]);
+  
+  runApp(
+    const ProviderScope(
+      child: TaskToneApp(),
+    ),
+  );
+}
+
+/// Root application widget with theming and localization.
+class TaskToneApp extends StatelessWidget {
+  const TaskToneApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'TaskTone',
+      debugShowCheckedModeBanner: false,
+      
+      // Localization
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      supportedLocales: L10n.supportedLocales,
+      
+      // Theme
+      theme: AppTheme.lightTheme,
+      darkTheme: AppTheme.darkTheme,
+      themeMode: ThemeMode.system,
+      
+      // Home
+      home: const HomeScreen(),
+    );
+  }
+}
+""")
+
+    # ==================== MODELS ====================
+    create_file("lib/src/models/task.dart", """import 'package:flutter/foundation.dart';
+
+/// Represents a single task with optional voice note and timer.
+@immutable
+class Task {
+  final int? id;
+  final String title;
+  final String? description;
+  final String? voiceNotePath;
+  final bool isDone;
+  final DateTime createdAt;
+  final DateTime? timerEndTime;
+  final int? timerDurationSeconds;
+
+  const Task({
+    this.id,
+    required this.title,
+    this.description,
+    this.voiceNotePath,
+    this.isDone = false,
+    required this.createdAt,
+    this.timerEndTime,
+    this.timerDurationSeconds,
+  });
+
+  /// Convert Task to Map for SQLite.
+  Map<String, dynamic> toMap() {
+    return {
+      'id': id,
+      'title': title,
+      'description': description,
+      'voiceNotePath': voiceNotePath,
+      'isDone': isDone ? 1 : 0,
+      'createdAt': createdAt.toIso8601String(),
+      'timerEndTime': timerEndTime?.toIso8601String(),
+      'timerDurationSeconds': timerDurationSeconds,
+    };
+  }
+
+  /// Create Task from SQLite Map.
+  factory Task.fromMap(Map<String, dynamic> map) {
+    return Task(
+      id: map['id'] as int?,
+      title: map['title'] as String,
+      description: map['description'] as String?,
+      voiceNotePath: map['voiceNotePath'] as String?,
+      isDone: (map['isDone'] as int) == 1,
+      createdAt: DateTime.parse(map['createdAt'] as String),
+      timerEndTime: map['timerEndTime'] != null
+          ? DateTime.parse(map['timerEndTime'] as String)
+          : null,
+      timerDurationSeconds: map['timerDurationSeconds'] as int?,
+    );
+  }
+
+  /// Copy with method for immutability.
+  Task copyWith({
+    int? id,
+    String? title,
+    String? description,
+    String? voiceNotePath,
+    bool? isDone,
+    DateTime? createdAt,
+    DateTime? timerEndTime,
+    int? timerDurationSeconds,
+    bool clearTimer = false,
+  }) {
+    return Task(
+      id: id ?? this.id,
+      title: title ?? this.title,
+      description: description ?? this.description,
+      voiceNotePath: voiceNotePath ?? this.voiceNotePath,
+      isDone: isDone ?? this.isDone,
+      createdAt: createdAt ?? this.createdAt,
+      timerEndTime: clearTimer ? null : (timerEndTime ?? this.timerEndTime),
+      timerDurationSeconds: clearTimer ? null : (timerDurationSeconds ?? this.timerDurationSeconds),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Task && runtimeType == other.runtimeType && id == other.id;
+
+  @override
+  int get hashCode => id.hashCode;
+
+  @override
+  String toString() => 'Task(id: $id, title: $title, isDone: $isDone)';
+}
+""")
+
+    create_file("lib/src/models/timer_state.dart", """import 'package:flutter/foundation.dart';
+
+/// Represents the state of a countdown timer.
+@immutable
+class TimerState {
+  final int taskId;
+  final Duration remaining;
+  final bool isRunning;
+  final bool isFinished;
+
+  const TimerState({
+    required this.taskId,
+    required this.remaining,
+    this.isRunning = false,
+    this.isFinished = false,
+  });
+
+  TimerState copyWith({
+    int? taskId,
+    Duration? remaining,
+    bool? isRunning,
+    bool? isFinished,
+  }) {
+    return TimerState(
+      taskId: taskId ?? this.taskId,
+      remaining: remaining ?? this.remaining,
+      isRunning: isRunning ?? this.isRunning,
+      isFinished: isFinished ?? this.isFinished,
+    );
+  }
+
+  /// Format remaining time as hh:mm or mm:ss.
+  String get formattedTime {
+    final hours = remaining.inHours;
+    final minutes = remaining.inMinutes.remainder(60);
+    final seconds = remaining.inSeconds.remainder(60);
+
+    if (hours > 0) {
+      return '\${hours.toString().padLeft(2, '0')}:\${minutes.toString().padLeft(2, '0')}';
+    } else {
+      return '\${minutes.toString().padLeft(2, '0')}:\${seconds.toString().padLeft(2, '0')}';
+    }
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TimerState &&
+          runtimeType == other.runtimeType &&
+          taskId == other.taskId &&
+          remaining == other.remaining &&
+          isRunning == other.isRunning &&
+          isFinished == other.isFinished;
+
+  @override
+  int get hashCode => Object.hash(taskId, remaining, isRunning, isFinished);
+}
+""")
+
+    # ==================== DATA LAYER ====================
+    create_file("lib/src/data/database_helper.dart", """import 'package:sqflite/sqflite.dart';
+import 'package:path/path.dart';
+
+/// SQLite database singleton for task persistence.
+class DatabaseHelper {
+  static final DatabaseHelper instance = DatabaseHelper._();
+  static Database? _database;
+
+  DatabaseHelper._();
+
+  /// Get or create database instance.
+  Future<Database> get database async {
+    if (_database != null) return _database!;
+    _database = await _initDatabase();
+    return _database!;
+  }
+
+  Future<Database> _initDatabase() async {
+    final dbPath = await getDatabasesPath();
+    final path = join(dbPath, 'tasktone.db');
+
+    return await openDatabase(
+      path,
+      version: 1,
+      onCreate: _onCreate,
+      onUpgrade: _onUpgrade,
+    );
+  }
+
+  Future<void> _onCreate(Database db, int version) async {
+    await db.execute('''
+      CREATE TABLE tasks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        description TEXT,
+        voiceNotePath TEXT,
+        isDone INTEGER NOT NULL DEFAULT 0,
+        createdAt TEXT NOT NULL,
+        timerEndTime TEXT,
+        timerDurationSeconds INTEGER
+      )
+    ''');
+
+    await db.execute('CREATE INDEX idx_createdAt ON tasks(createdAt DESC)');
+  }
+
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    // Handle future migrations
+  }
+
+  Future<void> close() async {
+    final db = await database;
+    await db.close();
+    _database = null;
+  }
+
+  Future<void> deleteAllTasks() async {
+    final db = await database;
+    await db.delete('tasks');
+  }
+}
+""")
+
+    create_file("lib/src/data/task_repository.dart", """import 'package:sqflite/sqflite.dart';
+import '../models/task.dart';
+import 'database_helper.dart';
+
+/// Repository pattern for Task CRUD operations.
+class TaskRepository {
+  final DatabaseHelper _dbHelper;
+
+  TaskRepository({DatabaseHelper? dbHelper})
+      : _dbHelper = dbHelper ?? DatabaseHelper.instance;
+
+  /// Fetch all tasks for today.
+  Future<List<Task>> getTodayTasks() async {
+    final db = await _dbHelper.database;
+    final today = DateTime.now();
+    final startOfDay = DateTime(today.year, today.month, today.day);
+    final endOfDay = startOfDay.add(const Duration(days: 1));
+
+    final maps = await db.query(
+      'tasks',
+      where: 'createdAt >= ? AND createdAt < ?',
+      whereArgs: [startOfDay.toIso8601String(), endOfDay.toIso8601String()],
+      orderBy: 'createdAt DESC',
+    );
+
+    return maps.map((map) => Task.fromMap(map)).toList();
+  }
+
+  /// Insert a new task.
+  Future<Task> insertTask(Task task) async {
+    final db = await _dbHelper.database;
+    final id = await db.insert(
+      'tasks',
+      task.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    return task.copyWith(id: id);
+  }
+
+  /// Update an existing task.
+  Future<void> updateTask(Task task) async {
+    final db = await _dbHelper.database;
+    await db.update(
+      'tasks',
+      task.toMap(),
+      where: 'id = ?',
+      whereArgs: [task.id],
+    );
+  }
+
+  /// Delete a task by ID.
+  Future<void> deleteTask(int id) async {
+    final db = await _dbHelper.database;
+    await db.delete(
+      'tasks',
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  /// Get a single task by ID.
+  Future<Task?> getTaskById(int id) async {
+    final db = await _dbHelper.database;
+    final maps = await db.query(
+      'tasks',
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+
+    if (maps.isEmpty) return null;
+    return Task.fromMap(maps.first);
+  }
+
+  /// Get all tasks with active timers.
+  Future<List<Task>> getActiveTimerTasks() async {
+    final db = await _dbHelper.database;
+    final maps = await db.query(
+      'tasks',
+      where: 'timerEndTime IS NOT NULL AND isDone = 0',
+    );
+    return maps.map((map) => Task.fromMap(map)).toList();
+  }
+}
+""")
+
+    # ==================== SERVICES ====================
+    create_file("lib/src/services/notification_service.dart", """import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'dart:io';
+
+/// Handles notifications, wake locks, and alarms.
+class NotificationService {
+  static final NotificationService instance = NotificationService._();
+  final FlutterLocalNotificationsPlugin _notifications =
+      FlutterLocalNotificationsPlugin();
+
+  NotificationService._();
+
+  /// Initialize notification channels and permissions.
+  Future<void> initialize() async {
+    const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const iosSettings = DarwinInitializationSettings(
+      requestAlertPermission: true,
+      requestBadgePermission: true,
+      requestSoundPermission: true,
+      requestCriticalPermission: true,
+    );
+
+    const initSettings = InitializationSettings(
+      android: androidSettings,
+      iOS: iosSettings,
+    );
+
+    await _notifications.initialize(
+      initSettings,
+      onDidReceiveNotificationResponse: _onNotificationTap,
+    );
+
+    if (Platform.isAndroid) {
+      await _createAndroidNotificationChannel();
+      await _requestAndroidPermissions();
+    } else if (Platform.isIOS) {
+      await _requestIOSPermissions();
+    }
+  }
+
+  Future<void> _createAndroidNotificationChannel() async {
+    const channel = AndroidNotificationChannel(
+      'tasktone_alarm',
+      'Task Alarms',
+      description: 'High-priority alarms for task timers',
+      importance: Importance.max,
+      playSound: true,
+      sound: RawResourceAndroidNotificationSound('alarm_tasktone'),
+      enableVibration: true,
+      vibrationPattern: Int64List.fromList([0, 500, 250, 500]),
+    );
+
+    await _notifications
+        .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>()
+        ?.createNotificationChannel(channel);
+  }
+
+  Future<void> _requestAndroidPermissions() async {
+    if (Platform.isAndroid) {
+      await Permission.notification.request();
+      await Permission.scheduleExactAlarm.request();
+    }
+  }
+
+  Future<void> _requestIOSPermissions() async {
+    await _notifications
+        .resolvePlatformSpecificImplementation<
+            IOSFlutterLocalNotificationsPlugin>()
+        ?.requestPermissions(
+          alert: true,
+          badge: true,
+          sound: true,
+          critical: true,
+        );
+  }
+
+  /// Show timer completion notification with sound and vibration.
+  Future<void> showTimerAlarm({
+    required int taskId,
+    required String taskTitle,
+  }) async {
+    const androidDetails = AndroidNotificationDetails(
+      'tasktone_alarm',
+      'Task Alarms',
+      channelDescription: 'High-priority alarms for task timers',
+      importance: Importance.max,
+      priority: Priority.high,
+      playSound: true,
+      sound: RawResourceAndroidNotificationSound('alarm_tasktone'),
+      enableVibration: true,
+      vibrationPattern: Int64List.fromList([0, 500, 250, 500, 250, 500]),
+      fullScreenIntent: true,
+      category: AndroidNotificationCategory.alarm,
+      visibility: NotificationVisibility.public,
+      ongoing: true,
+      autoCancel: false,
+      styleInformation: BigTextStyleInformation(
+        'Timer finished for: \$taskTitle',
+        contentTitle: '⏰ Timer Complete!',
+      ),
+    );
+
+    const iosDetails = DarwinNotificationDetails(
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
+      sound: 'alarm_tasktone.wav',
+      interruptionLevel: InterruptionLevel.critical,
+      threadIdentifier: 'tasktone_alarm',
+    );
+
+    const details = NotificationDetails(
+      android: androidDetails,
+      iOS: iosDetails,
+    );
+
+    await _notifications.show(
+      taskId,
+      '⏰ Timer Complete!',
+      taskTitle,
+      details,
+    );
+  }
+
+  Future<void> cancelNotification(int taskId) async {
+    await _notifications.cancel(taskId);
+  }
+
+  void _onNotificationTap(NotificationResponse response) {
+    // Handle notification tap
+  }
+}
+""")
+
+    create_file("lib/src/services/audio_service.dart", """import 'dart:io';
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
+import 'package:just_audio/just_audio.dart';
+import 'package:permission_handler/permission_handler.dart';
+
+/// Handles voice note recording and playback.
+class AudioService {
+  final AudioRecorder _recorder = AudioRecorder();
+  final AudioPlayer _player = AudioPlayer();
+
+  bool _isRecording = false;
+  bool get isRecording => _isRecording;
+
+  Future<bool> requestPermission() async {
+    final status = await Permission.microphone.request();
+    return status.isGranted;
+  }
+
+  Future<void> startRecording() async {
+    if (!await requestPermission()) {
+      throw Exception('Microphone permission denied');
+    }
+
+    final dir = await getApplicationDocumentsDirectory();
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final path = '\${dir.path}/voice_note_\$timestamp.m4a';
+
+    final config = RecordConfig(
+      encoder: AudioEncoder.aacLc,
+      bitRate: 128000,
+      sampleRate: 44100,
+    );
+
+    await _recorder.start(config, path: path);
+    _isRecording = true;
+  }
+
+  Future<String?> stopRecording() async {
+    final path = await _recorder.stop();
+    _isRecording = false;
+    return path;
+  }
+
+  Future<void> cancelRecording() async {
+    final path = await _recorder.stop();
+    _isRecording = false;
+    if (path != null) {
+      final file = File(path);
+      if (await file.exists()) {
+        await file.delete();
+      }
+    }
+  }
+
+  Future<void> playAudio(String path) async {
+    await _player.setFilePath(path);
+    await _player.play();
+  }
+
+  Future<void> stopAudio() async {
+    await _player.stop();
+  }
+
+  Future<void> pauseAudio() async {
+    await _player.pause();
+  }
+
+  Stream<Duration> get positionStream => _player.positionStream;
+  Stream<PlayerState> get playerStateStream => _player.playerStateStream;
+
+  Future<void> deleteAudioFile(String path) async {
+    final file = File(path);
+    if (await file.exists()) {
+      await file.delete();
+    }
+  }
+
+  void dispose() {
+    _recorder.dispose();
+    _player.dispose();
+  }
+}
+""")
+
+    create_file("lib/src/services/speech_service.dart", """import 'package:speech_to_text/speech_to_text.dart';
+import 'package:permission_handler/permission_handler.dart';
+
+/// Handles Speech-to-Text for Arabic and English.
+class SpeechService {
+  static final SpeechService instance = SpeechService._();
+  final SpeechToText _speech = SpeechToText();
+
+  bool _isInitialized = false;
+  bool _isListening = false;
+
+  SpeechService._();
+
+  bool get isInitialized => _isInitialized;
+  bool get isListening => _isListening;
+
+  Future<bool> initialize() async {
+    if (_isInitialized) return true;
+
+    final hasPermission = await Permission.microphone.request().isGranted;
+    if (!hasPermission) return false;
+
+    _isInitialized = await _speech.initialize(
+      onError: (error) => print('Speech error: \$error'),
+      onStatus: (status) => print('Speech status: \$status'),
+    );
+
+    return _isInitialized;
+  }
+
+  Future<List<LocaleName>> getLocales() async {
+    if (!_isInitialized) await initialize();
+    return _speech.locales();
+  }
+
+  Future<void> startListening({
+    required Function(String) onResult,
+    String? localeId,
+  }) async {
+    if (!_isInitialized) {
+      final success = await initialize();
+      if (!success) throw Exception('Speech recognition not initialized');
+    }
+
+    if (_isListening) return;
+
+    final locales = await getLocales();
+    String? selectedLocale = localeId;
+
+    if (selectedLocale == null) {
+      final hasArabic = locales.any((l) => l.localeId.startsWith('ar'));
+      final hasEnglish = locales.any((l) => l.localeId.startsWith('en'));
+
+      if (hasEnglish) {
+        selectedLocale = 'en_US';
+      } else if (hasArabic) {
+        selectedLocale = 'ar_SA';
+      }
+    }
+
+    await _speech.listen(
+      onResult: (result) {
+        if (result.finalResult) {
+          onResult(result.recognizedWords);
+        }
+      },
+      localeId: selectedLocale,
+      listenMode: ListenMode.confirmation,
+      cancelOnError: true,
+      partialResults: false,
+    );
+
+    _isListening = true;
+  }
+
+  Future<void> stopListening() async {
+    if (!_isListening) return;
+    await _speech.stop();
+    _isListening = false;
+  }
+
+  Future<void> cancelListening() async {
+    if (!_isListening) return;
+    await _speech.cancel();
+    _isListening = false;
+  }
+}
+""")
+
+    create_file("lib/src/services/timer_service.dart", """import 'dart:async';
+import '../models/task.dart';
+import '../models/timer_state.dart';
+import 'notification_service.dart';
+
+/// Manages countdown timers for tasks.
+class TimerService {
+  final Map<int, Timer> _timers = {};
+  final Map<int, StreamController<TimerState>> _controllers = {};
+
+  void startTimer(Task task) {
+    if (task.id == null || task.timerEndTime == null) return;
+
+    stopTimer(task.id!);
+
+    final controller = _controllers.putIfAbsent(
+      task.id!,
+      () => StreamController<TimerState>.broadcast(),
+    );
+
+    _timers[task.id!] = Timer.periodic(
+      const Duration(seconds: 1),
+      (timer) => _tick(task, controller),
+    );
+
+    _tick(task, controller);
+  }
+
+  void stopTimer(int taskId) {
+    _timers[taskId]?.cancel();
+    _timers.remove(taskId);
+  }
+
+  Stream<TimerState> getTimerStream(int taskId) {
+    final controller = _controllers.putIfAbsent(
+      taskId,
+      () => StreamController<TimerState>.broadcast(),
+    );
+    return controller.stream;
+  }
+
+  void dispose() {
+    for (var timer in _timers.values) {
+      timer.cancel();
+    }
+    for (var controller in _controllers.values) {
+      controller.close();
+    }
+    _timers.clear();
+    _controllers.clear();
+  }
+
+  void _tick(Task task, StreamController<TimerState> controller) {
+    if (task.timerEndTime == null) return;
+
+    final now = DateTime.now();
+    final remaining = task.timerEndTime!.difference(now);
+
+    if (remaining.isNegative || remaining.inSeconds <= 0) {
+      controller.add(TimerState(
+        taskId: task.id!,
+        remaining: Duration.zero,
+        isRunning: false,
+        isFinished: true,
+      ));
+
+      stopTimer(task.id!);
+
+      NotificationService.instance.showTimerAlarm(
+        taskId: task.id!,
+        taskTitle: task.title,
+      );
+    } else {
+      controller.add(TimerState(
+        taskId: task.id!,
+        remaining: remaining,
+        isRunning: true,
+        isFinished: false,
+      ));
+    }
+  }
+
+  DateTime calculateEndTime(int durationSeconds) {
+    return DateTime.now().add(Duration(seconds: durationSeconds));
+  }
+
+  void disposeTaskTimer(int taskId) {
+    stopTimer(taskId);
+    _controllers[taskId]?.close();
+    _controllers.remove(taskId);
+  }
+}
+""")
+
+    # ==================== PROVIDERS ====================
+    create_file("lib/src/features/tasks/providers/task_provider.dart", """import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../models/task.dart';
+import '../../../data/task_repository.dart';
+
+final taskRepositoryProvider = Provider<TaskRepository>((ref) {
+  return TaskRepository();
+});
+
+final tasksProvider = StateNotifierProvider<TasksNotifier, AsyncValue<List<Task>>>((ref) {
+  final repository = ref.watch(taskRepositoryProvider);
+  return TasksNotifier(repository);
+});
+
+class TasksNotifier extends StateNotifier<AsyncValue<List<Task>>> {
+  final TaskRepository _repository;
+
+  TasksNotifier(this._repository) : super(const AsyncValue.loading()) {
+    loadTasks();
+  }
+
+  Future<void> loadTasks() async {
+    state = const AsyncValue.loading();
+    try {
+      final tasks = await _repository.getTodayTasks();
+      state = AsyncValue.data(tasks);
+    } catch (error, stack) {
+      state = AsyncValue.error(error, stack);
+    }
+  }
+
+  Future<void> addTask(Task task) async {
+    try {
+      final newTask = await _repository.insertTask(task);
+      state.whenData((tasks) {
+        state = AsyncValue.data([newTask, ...tasks]);
+      });
+    } catch (error, stack) {
+      state = AsyncValue.error(error, stack);
+    }
+  }
+
+  Future<void> updateTask(Task task) async {
+    try {
+      await _repository.updateTask(task);
+      state.whenData((tasks) {
+        final updatedTasks = tasks.map((t) => t.id == task.id ? task : t).toList();
+        state = AsyncValue.data(updatedTasks);
+      });
+    } catch (error, stack) {
+      state = AsyncValue.error(error, stack);
+    }
+  }
+
+  Future<void> deleteTask(int id) async {
+    try {
+      await _repository.deleteTask(id);
+      state.whenData((tasks) {
+        final filteredTasks = tasks.where((t) => t.id != id).toList();
+        state = AsyncValue.data(filteredTasks);
+      });
+    } catch (error, stack) {
+      state = AsyncValue.error(error, stack);
+    }
+  }
+
+  Future<void> toggleDone(Task task) async {
+    final updatedTask = task.copyWith(isDone: !task.isDone);
+    await updateTask(updatedTask);
+  }
+}
+""")
+
+    create_file("lib/src/features/tasks/providers/timer_provider.dart", """import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../models/task.dart';
+import '../../../models/timer_state.dart';
+import '../../../services/timer_service.dart';
+import 'task_provider.dart';
+
+final timerServiceProvider = Provider<TimerService>((ref) {
+  final service = TimerService();
+  ref.onDispose(() => service.dispose());
+  return service;
+});
+
+final taskTimerProvider = StreamProvider.family<TimerState, int>((ref, taskId) {
+  final service = ref.watch(timerServiceProvider);
+  return service.getTimerStream(taskId);
+});
+
+final timerControllerProvider = Provider<TimerController>((ref) {
+  return TimerController(ref);
+});
+
+class TimerController {
+  final Ref _ref;
+
+  TimerController(this._ref);
+
+  Future<void> startTimer(Task task, int durationSeconds) async {
+    final service = _ref.read(timerServiceProvider);
+    final tasksNotifier = _ref.read(tasksProvider.notifier);
+
+    final endTime = service.calculateEndTime(durationSeconds);
+    final updatedTask = task.copyWith(
+      timerEndTime: endTime,
+      timerDurationSeconds: durationSeconds,
+    );
+
+    await tasksNotifier.updateTask(updatedTask);
+    service.startTimer(updatedTask);
+  }
+
+  Future<void> pauseTimer(Task task, Duration remaining) async {
+    final service = _ref.read(timerServiceProvider);
+    final tasksNotifier = _ref.read(tasksProvider.notifier);
+
+    service.stopTimer(task.id!);
+
+    final updatedTask = task.copyWith(
+      timerDurationSeconds: remaining.inSeconds,
+      timerEndTime: null,
+    );
+
+    await tasksNotifier.updateTask(updatedTask);
+  }
+
+  Future<void> resumeTimer(Task task) async {
+    if (task.timerDurationSeconds == null) return;
+
+    final service = _ref.read(timerServiceProvider);
+    final tasksNotifier = _ref.read(tasksProvider.notifier);
+
+    final endTime = service.calculateEndTime(task.timerDurationSeconds!);
+    final updatedTask = task.copyWith(timerEndTime: endTime);
+
+    await tasksNotifier.updateTask(updatedTask);
+    service.startTimer(updatedTask);
+  }
+
+  Future<void> resetTimer(Task task) async {
+    final service = _ref.read(timerServiceProvider);
+    final tasksNotifier = _ref.read(tasksProvider.notifier);
+
+    service.stopTimer(task.id!);
+
+    final updatedTask = task.copyWith(
+      timerEndTime: null,
+      timerDurationSeconds: null,
+      clearTimer: true,
+    );
+
+    await tasksNotifier.updateTask(updatedTask);
+  }
+
+  Future<void> restoreActiveTimers() async {
+    final service = _ref.read(timerServiceProvider);
+    final repository = _ref.read(taskRepositoryProvider);
+
+    final activeTasks = await repository.getActiveTimerTasks();
+    for (var task in activeTasks) {
+      service.startTimer(task);
+    }
+  }
+}
+""")
+
+    # ==================== WIDGETS ====================
+    create_file("lib/src/features/tasks/widgets/task_list_item.dart", """import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../models/task.dart';
+import '../providers/task_provider.dart';
+import 'timer_widget.dart';
+
+class TaskListItem extends ConsumerWidget {
+  final Task task;
+  final VoidCallback onTap;
+
+  const TaskListItem({
+    super.key,
+    required this.task,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+
+    return Dismissible(
+      key: ValueKey(task.id),
+      direction: DismissDirection.horizontal,
+      confirmDismiss: (direction) async {
+        if (direction == DismissDirection.endToStart) {
+          return await _showDeleteDialog(context);
+        } else {
+          ref.read(tasksProvider.notifier).toggleDone(task);
+          return false;
+        }
+      },
+      onDismissed: (direction) {
+        if (direction == DismissDirection.endToStart) {
+          ref.read(tasksProvider.notifier).deleteTask(task.id!);
+          _showUndoSnackbar(context, ref);
+        }
+      },
+      background: _buildSwipeBackground(
+        color: Colors.green.shade400,
+        icon: task.isDone ? Icons.close : Icons.check,
+        alignment: Alignment.centerLeft,
+      ),
+      secondaryBackground: _buildSwipeBackground(
+        color: Colors.red.shade400,
+        icon: Icons.delete,
+        alignment: Alignment.centerRight,
+      ),
+      child: Card(
+        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        elevation: task.isDone ? 0 : 2,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(12),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Checkbox(
+                      value: task.isDone,
+                      onChanged: (_) {
+                        ref.read(tasksProvider.notifier).toggleDone(task);
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        task.title,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          decoration: task.isDone
+                              ? TextDecoration.lineThrough
+                              : null,
+                          color: task.isDone
+                              ? theme.colorScheme.onSurface.withOpacity(0.5)
+                              : null,
+                        ),
+                      ),
+                    ),
+                    if (task.voiceNotePath != null)
+                      Icon(
+                        Icons.mic,
+                        color: theme.colorScheme.primary,
+                        size: 20,
+                      ),
+                  ],
+                ),
+                if (task.description != null && task.description!.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 56, top: 4),
+                    child: Text(
+                      task.description!,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurface.withOpacity(0.7),
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                if (task.timerDurationSeconds != null || task.timerEndTime != null)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 56, top: 8),
+                    child: TimerWidget(task: task),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSwipeBackground({
+    required Color color,
+    required IconData icon,
+    required Alignment alignment,
+  }) {
+    return Container(
+      alignment: alignment,
+      padding: const EdgeInsets.symmetric(horizontal: 24),
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Icon(icon, color: Colors.white, size: 32),
+    );
+  }
+
+  Future<bool?> _showDeleteDialog(BuildContext context) {
+    return showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete Task'),
+        content: const Text('Are you sure you want to delete this task?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showUndoSnackbar(BuildContext context, WidgetRef ref) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: const Text('Task deleted'),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () {
+            ref.read(tasksProvider.notifier).addTask(task);
+          },
+        ),
+        duration: const Duration(seconds: 3),
+      ),
+    );
+  }
+}
+""")
+
+    create_file("lib/src/features/tasks/widgets/timer_widget.dart", """import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../models/task.dart';
+import '../../../models/timer_state.dart';
+import '../providers/timer_provider.dart';
+
+class TimerWidget extends ConsumerWidget {
+  final Task task;
+
+  const TimerWidget({super.key, required this.task});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final timerAsync = ref.watch(taskTimerProvider(task.id!));
+    final controller = ref.read(timerControllerProvider);
+
+    return timerAsync.when(
+      data: (timerState) {
+        if (timerState.isFinished) {
+          return _buildFinishedState(context, theme, controller);
+        }
+
+        final isRunning = timerState.isRunning;
+        final formattedTime = timerState.formattedTime;
+
+        return Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: isRunning
+                    ? theme.colorScheme.primaryContainer
+                    : theme.colorScheme.surfaceVariant,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                formattedTime,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.bold,
+                  fontFeatures: [const FontFeature.tabularFigures()],
+                  color: isRunning
+                      ? theme.colorScheme.onPrimaryContainer
+                      : theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            IconButton(
+              icon: Icon(isRunning ? Icons.pause : Icons.play_arrow),
+              onPressed: () {
+                if (isRunning) {
+                  controller.pauseTimer(task, timerState.remaining);
+                } else {
+                  controller.resumeTimer(task);
+                }
+              },
+              iconSize: 20,
+            ),
+            IconButton(
+              icon: const Icon(Icons.refresh),
+              onPressed: () => controller.resetTimer(task),
+              iconSize: 20,
+            ),
+          ],
+        );
+      },
+      loading: () => const SizedBox(
+        height: 36,
+        width: 36,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      ),
+      error: (_, __) => const Icon(Icons.error, color: Colors.red),
+    );
+  }
+
+  Widget _buildFinishedState(
+    BuildContext context,
+    ThemeData theme,
+    TimerController controller,
+  ) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.errorContainer,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.alarm,
+            color: theme.colorScheme.onErrorContainer,
+            size: 20,
+          ),
+          const SizedBox(width: 8),
+          Text(
+            'Time\\'s up!',
+            style: theme.textTheme.titleSmall?.copyWith(
+              color: theme.colorScheme.onErrorContainer,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(width: 8),
+          IconButton(
+            icon: const Icon(Icons.close),
+            onPressed: () => controller.resetTimer(task),
+            iconSize: 20,
+            color: theme.colorScheme.onErrorContainer,
+          ),
+        ],
+      ),
+    );
+  }
+}
+""")
+
+    create_file("lib/src/features/tasks/widgets/task_input_sheet.dart", """import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../models/task.dart';
+import '../../../services/audio_service.dart';
+import '../../../services/speech_service.dart';
+import '../providers/task_provider.dart';
+import '../providers/timer_provider.dart';
+
+class TaskInputSheet extends ConsumerStatefulWidget {
+  final Task? task;
+
+  const TaskInputSheet({super.key, this.task});
+
+  @override
+  ConsumerState<TaskInputSheet> createState() => _TaskInputSheetState();
+}
+
+class _TaskInputSheetState extends ConsumerState<TaskInputSheet> {
+  late TextEditingController _titleController;
+  late TextEditingController _descriptionController;
+  late TextEditingController _timerController;
+
+  final AudioService _audioService = AudioService();
+  final SpeechService _speechService = SpeechService.instance;
+
+  bool _isRecording = false;
+  bool _isListening = false;
+  String? _voiceNotePath;
+  bool _isEditingTitle = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _titleController = TextEditingController(text: widget.task?.title);
+    _descriptionController = TextEditingController(text: widget.task?.description);
+    _timerController = TextEditingController(
+      text: widget.task?.timerDurationSeconds?.toString() ?? '',
+    );
+    _voiceNotePath = widget.task?.voiceNotePath;
+  }
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _descriptionController.dispose();
+    _timerController.dispose();
+    _audioService.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Container(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).viewInsets.bottom,
+      ),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      child: SingleChildScrollView(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    widget.task == null ? 'New Task' : 'Edit Task',
+                    style: theme.textTheme.headlineSmall,
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 24),
+              
+              _buildTextField(
+                controller: _titleController,
+                label: 'Title',
+                hint: 'Enter task title',
+                maxLines: 1,
+                suffixIcon: _buildSTTButton(isTitle: true),
+              ),
+              const SizedBox(height: 16),
+              
+              _buildTextField(
+                controller: _descriptionController,
+                label: 'Description (optional)',
+                hint: 'Add details',
+                maxLines: 3,
+                suffixIcon: _buildSTTButton(isTitle: false),
+              ),
+              const SizedBox(height: 16),
+              
+              _buildTextField(
+                controller: _timerController,
+                label: 'Timer (seconds)',
+                hint: '60',
+                keyboardType: TextInputType.number,
+              ),
+              const SizedBox(height: 16),
+              
+              _buildVoiceNoteSection(theme),
+              const SizedBox(height: 24),
+              
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: _saveTask,
+                  icon: const Icon(Icons.check),
+                  label: const Text('Save Task'),
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTextField({
+    required TextEditingController controller,
+    required String label,
+    required String hint,
+    int maxLines = 1,
+    TextInputType? keyboardType,
+    Widget? suffixIcon,
+  }) {
+    return TextField(
+      controller: controller,
+      decoration: InputDecoration(
+        labelText: label,
+        hintText: hint,
+        border: const OutlineInputBorder(),
+        suffixIcon: suffixIcon,
+      ),
+      maxLines: maxLines,
+      keyboardType: keyboardType,
+    );
+  }
+
+  Widget _buildSTTButton({required bool isTitle}) {
+    return IconButton(
+      icon: Icon(
+        _isListening ? Icons.mic : Icons.mic_none,
+        color: _isListening ? Colors.red : null,
+      ),
+      onPressed: () => _toggleSTT(isTitle),
+    );
+  }
+
+  Widget _buildVoiceNoteSection(ThemeData theme) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Voice Note', style: theme.textTheme.titleSmall),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            IconButton.filled(
+              onPressed: _toggleRecording,
+              icon: Icon(_isRecording ? Icons.stop : Icons.mic),
+              color: _isRecording ? Colors.red : null,
+              style: IconButton.styleFrom(
+                backgroundColor: _isRecording
+                    ? Colors.red.shade100
+                    : theme.colorScheme.primaryContainer,
+              ),
+            ),
+            const SizedBox(width: 8),
+            if (_isRecording)
+              Text(
+                'Recording...',
+                style: theme.textTheme.bodyMedium?.copyWith(color: Colors.red),
+              ),
+            if (_voiceNotePath != null && !_isRecording) ...[
+              IconButton(
+                onPressed: () => _audioService.playAudio(_voiceNotePath!),
+                icon: const Icon(Icons.play_arrow),
+              ),
+              IconButton(
+                onPressed: () {
+                  setState(() => _voiceNotePath = null);
+                },
+                icon: const Icon(Icons.delete),
+              ),
+            ],
+          ],
+        ),
+      ],
+    );
+  }
+
+  Future<void> _toggleSTT(bool isTitle) async {
+    setState(() {
+      _isEditingTitle = isTitle;
+    });
+
+    if (_isListening) {
+      await _speechService.stopListening();
+      setState(() => _isListening = false);
+    } else {
+      await _speechService.startListening(
+        onResult: (text) {
+          if (_isEditingTitle) {
+            _titleController.text = text;
+          } else {
+            _descriptionController.text = text;
+          }
+          setState(() => _isListening = false);
+        },
+      );
+      setState(() => _isListening = true);
+    }
+  }
+
+  Future<void> _toggleRecording() async {
+    if (_isRecording) {
+      final path = await _audioService.stopRecording();
+      setState(() {
+        _isRecording = false;
+        _voiceNotePath = path;
+      });
+    } else {
+      await _audioService.startRecording();
+      setState(() => _isRecording = true);
+    }
+  }
+
+  void _saveTask() {
+    if (_titleController.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Title is required')),
+      );
+      return;
+    }
+
+    final task = Task(
+      id: widget.task?.id,
+      title: _titleController.text.trim(),
+      description: _descriptionController.text.trim().isEmpty
+          ? null
+          : _descriptionController.text.trim(),
+      voiceNotePath: _voiceNotePath,
+      isDone: widget.task?.isDone ?? false,
+      createdAt: widget.task?.createdAt ?? DateTime.now(),
+    );
+
+    if (widget.task == null) {
+      ref.read(tasksProvider.notifier).addTask(task).then((_) {
+        if (_timerController.text.isNotEmpty) {
+          final duration = int.tryParse(_timerController.text);
+          if (duration != null && duration > 0) {
+            final tasks = ref.read(tasksProvider).value;
+            if (tasks != null && tasks.isNotEmpty) {
+              final newTask = tasks.first;
+              ref.read(timerControllerProvider).startTimer(newTask, duration);
+            }
+          }
+        }
+      });
+    } else {
+      ref.read(tasksProvider.notifier).updateTask(task);
+    }
+
+    Navigator.pop(context);
+  }
+}
+""")
+
+    # ==================== UI LAYER ====================
+    create_file("lib/src/ui/theme/app_theme.dart", """import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
+
+class AppTheme {
+  static const Color _seedColor = Color(0xFF49E5B1);
+
+  static ThemeData get lightTheme {
+    final colorScheme = ColorScheme.fromSeed(
+      seedColor: _seedColor,
+      brightness: Brightness.light,
+    );
+
+    return _buildTheme(colorScheme);
+  }
+
+  static ThemeData get darkTheme {
+    final colorScheme = ColorScheme.fromSeed(
+      seedColor: _seedColor,
+      brightness: Brightness.dark,
+    );
+
+    return _buildTheme(colorScheme);
+  }
+
+  static ThemeData _buildTheme(ColorScheme colorScheme) {
+    return ThemeData(
+      useMaterial3: true,
+      colorScheme: colorScheme,
+      textTheme: GoogleFonts.interTextTheme().apply(
+        bodyColor: colorScheme.onSurface,
+        displayColor: colorScheme.onSurface,
+      ),
+      
+      appBarTheme: AppBarTheme(
+        centerTitle: false,
+        backgroundColor: colorScheme.surface,
+        foregroundColor: colorScheme.onSurface,
+        elevation: 0,
+        scrolledUnderElevation: 2,
+      ),
+      
+      cardTheme: CardTheme(
+        elevation: 1,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+        ),
+        clipBehavior: Clip.antiAlias,
+      ),
+      
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        elevation: 4,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+        ),
+      ),
+      
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+        ),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 16,
+        ),
+      ),
+      
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+        ),
+      ),
+    );
+  }
+}
+""")
+
+    create_file("lib/src/ui/screens/home_screen.dart", """import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../features/tasks/providers/task_provider.dart';
+import '../../features/tasks/providers/timer_provider.dart';
+import '../../features/tasks/widgets/task_list_item.dart';
+import '../../features/tasks/widgets/task_input_sheet.dart';
+import '../widgets/empty_state.dart';
+
+class HomeScreen extends ConsumerStatefulWidget {
+  const HomeScreen({super.key});
+
+  @override
+  ConsumerState<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends ConsumerState<HomeScreen>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _fabAnimationController;
+
+  @override
+  void initState() {
+    super.initState();
+    _fabAnimationController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 300),
+    );
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.read(timerControllerProvider).restoreActiveTimers();
+    });
+  }
+
+  @override
+  void dispose() {
+    _fabAnimationController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tasksAsync = ref.watch(tasksProvider);
+    final theme = Theme.of(context);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('TaskTone'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            onPressed: () => ref.read(tasksProvider.notifier).loadTasks(),
+          ),
+        ],
+      ),
+      body: tasksAsync.when(
+        data: (tasks) {
+          if (tasks.isEmpty) {
+            return const EmptyState();
+          }
+
+          return RefreshIndicator(
+            onRefresh: () => ref.read(tasksProvider.notifier).loadTasks(),
+            child: ReorderableListView.builder(
+              padding: const EdgeInsets.only(top: 8, bottom: 88),
+              itemCount: tasks.length,
+              onReorder: (oldIndex, newIndex) {},
+              itemBuilder: (context, index) {
+                final task = tasks[index];
+                return TaskListItem(
+                  key: ValueKey(task.id),
+                  task: task,
+                  onTap: () => _showTaskSheet(context, task: task),
+                );
+              },
+            ),
+          );
+        },
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (error, stack) => Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.error_outline, size: 48, color: theme.colorScheme.error),
+              const SizedBox(height: 16),
+              Text('Error loading tasks', style: theme.textTheme.titleMedium),
+              const SizedBox(height: 8),
+              Text(error.toString(), style: theme.textTheme.bodySmall),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: () => ref.read(tasksProvider.notifier).loadTasks(),
+                icon: const Icon(Icons.refresh),
+                label: const Text('Retry'),
+              ),
+            ],
+          ),
+        ),
+      ),
+      floatingActionButton: ScaleTransition(
+        scale: CurvedAnimation(
+          parent: _fabAnimationController,
+          curve: Curves.easeInOut,
+        ),
+        child: FloatingActionButton.extended(
+          onPressed: () => _showTaskSheet(context),
+          icon: const Icon(Icons.add),
+          label: const Text('New Task'),
+        ),
+      ),
+      floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
+    );
+  }
+
+  void _showTaskSheet(BuildContext context, {task}) {
+    _fabAnimationController.reverse();
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) => TaskInputSheet(task: task),
+    ).then((_) {
+      _fabAnimationController.forward();
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _fabAnimationController.forward();
+  }
+}
+""")
+
+    create_file("lib/src/ui/widgets/empty_state.dart", """import 'package:flutter/material.dart';
+
+class EmptyState extends StatelessWidget {
+  const EmptyState({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          SizedBox(
+            width: 200,
+            height: 200,
+            child: Container(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: theme.colorScheme.primaryContainer.withOpacity(0.3),
+              ),
+              child: Icon(
+                Icons.task_alt,
+                size: 100,
+                color: theme.colorScheme.primary.withOpacity(0.5),
+              ),
+            ),
+          ),
+          const SizedBox(height: 24),
+          Text(
+            'No tasks today',
+            style: theme.textTheme.headlineSmall?.copyWith(
+              color: theme.colorScheme.onSurface.withOpacity(0.6),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Tap the button below to create your first task',
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurface.withOpacity(0.4),
+            ),
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+    );
+  }
+}
+""")
+
+    # ==================== LOCALIZATION ====================
+    create_file("lib/src/l10n/l10n.dart", """import 'package:flutter/widgets.dart';
+
+class L10n {
+  static const supportedLocales = [
+    Locale('en', 'US'),
+    Locale('ar', 'SA'),
+  ];
+}
+""")
+
+    create_file("lib/src/l10n/app_localizations.dart", """import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+
+class AppLocalizations {
+  AppLocalizations(this.locale);
+
+  final Locale locale;
+
+  static AppLocalizations? of(BuildContext context) {
+    return Localizations.of<AppLocalizations>(context, AppLocalizations);
+  }
+
+  static const LocalizationsDelegate<AppLocalizations> delegate =
+      _AppLocalizationsDelegate();
+
+  static final Map<String, Map<String, String>> _localizedValues = {
+    'en': {
+      'app_title': 'TaskTone',
+      'new_task': 'New Task',
+      'edit_task': 'Edit Task',
+      'title': 'Title',
+      'description': 'Description (optional)',
+      'timer_seconds': 'Timer (seconds)',
+      'save_task': 'Save Task',
+      'delete_task': 'Delete Task',
+      'no_tasks': 'No tasks today',
+      'title_required': 'Title is required',
+      'voice_note': 'Voice Note',
+      'recording': 'Recording...',
+      'timer_complete': 'Timer Complete!',
+    },
+    'ar': {
+      'app_title': 'TaskTone',
+      'new_task': 'مهمة جديدة',
+      'edit_task': 'تعديل المهمة',
+      'title': 'العنوان',
+      'description': 'الوصف (اختياري)',
+      'timer_seconds': 'المؤقت (ثواني)',
+      'save_task': 'حفظ المهمة',
+      'delete_task': 'حذف المهمة',
+      'no_tasks': 'لا توجد مهام اليوم',
+      'title_required': 'العنوان مطلوب',
+      'voice_note': 'ملاحظة صوتية',
+      'recording': 'جاري التسجيل...',
+      'timer_complete': 'انتهى الوقت!',
+    },
+  };
+
+  String get appTitle => _localizedValues[locale.languageCode]!['app_title']!;
+  String get newTask => _localizedValues[locale.languageCode]!['new_task']!;
+  String get editTask => _localizedValues[locale.languageCode]!['edit_task']!;
+}
+
+class _AppLocalizationsDelegate
+    extends LocalizationsDelegate<AppLocalizations> {
+  const _AppLocalizationsDelegate();
+
+  @override
+  bool isSupported(Locale locale) => ['en', 'ar'].contains(locale.languageCode);
+
+  @override
+  Future<AppLocalizations> load(Locale locale) {
+    return SynchronousFuture<AppLocalizations>(AppLocalizations(locale));
+  }
+
+  @override
+  bool shouldReload(_AppLocalizationsDelegate old) => false;
+}
+""")
+
+    # ==================== TESTS ====================
+    create_file("test/models/task_test.dart", """import 'package:flutter_test/flutter_test.dart';
+import 'package:tasktone/src/models/task.dart';
+
+void main() {
+  group('Task Model', () {
+    test('should create Task from map', () {
+      final map = {
+        'id': 1,
+        'title': 'Test Task',
+        'description': 'Test Description',
+        'voiceNotePath': '/path/to/audio.m4a',
+        'isDone': 0,
+        'createdAt': '2024-01-01T10:00:00.000Z',
+        'timerEndTime': null,
+        'timerDurationSeconds': null,
+      };
+
+      final task = Task.fromMap(map);
+
+      expect(task.id, 1);
+      expect(task.title, 'Test Task');
+      expect(task.description, 'Test Description');
+      expect(task.voiceNotePath, '/path/to/audio.m4a');
+      expect(task.isDone, false);
+      expect(task.timerEndTime, isNull);
+    });
+
+    test('should convert Task to map', () {
+      final task = Task(
+        id: 1,
+        title: 'Test Task',
+        description: 'Test Description',
+        isDone: true,
+        createdAt: DateTime.parse('2024-01-01T10:00:00.000Z'),
+      );
+
+      final map = task.toMap();
+
+      expect(map['id'], 1);
+      expect(map['title'], 'Test Task');
+      expect(map['isDone'], 1);
+      expect(map['createdAt'], '2024-01-01T10:00:00.000Z');
+    });
+
+    test('should copy Task with modifications', () {
+      final original = Task(
+        id: 1,
+        title: 'Original',
+        createdAt: DateTime.now(),
+      );
+
+      final modified = original.copyWith(title: 'Modified');
+
+      expect(modified.id, original.id);
+      expect(modified.title, 'Modified');
+      expect(modified.createdAt, original.createdAt);
+    });
+  });
+}
+""")
+
+    create_file("test/widgets/empty_state_test.dart", """import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tasktone/src/ui/widgets/empty_state.dart';
+import 'package:tasktone/src/ui/theme/app_theme.dart';
+
+void main() {
+  group('EmptyState Widget', () {
+    testWidgets('should display empty state message', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: const Scaffold(
+            body: EmptyState(),
+          ),
+        ),
+      );
+
+      expect(find.text('No tasks today'), findsOneWidget);
+      expect(
+        find.text('Tap the button below to create your first task'),
+        findsOneWidget,
+      );
+      expect(find.byIcon(Icons.task_alt), findsOneWidget);
+    });
+  });
+}
+""")
+
+    # ==================== ANDROID CONFIG ====================
+    create_file("android/app/src/main/AndroidManifest.xml", """<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-permission android:name="android.permission.VIBRATE"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
+    
+    <application
+        android:label="TaskTone"
+        android:name="\${applicationName}"
+        android:icon="@mipmap/ic_launcher">
+        
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@style/LaunchTheme"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true">
+            
+            <meta-data
+              android:name="io.flutter.embedding.android.NormalTheme"
+              android:resource="@style/NormalTheme"
+              />
+            
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        
+        <meta-data
+            android:name="flutterEmbedding"
+            android:value="2" />
+    </application>
+</manifest>
+""")
+
+    create_file("android/app/build.gradle", """plugins {
+    id "com.android.application"
+    id "kotlin-android"
+    id "dev.flutter.flutter-gradle-plugin"
+}
+
+android {
+    namespace "com.example.tasktone"
+    compileSdk 34
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    kotlinOptions {
+        jvmTarget = '1.8'
+    }
+
+    defaultConfig {
+        applicationId "com.example.tasktone"
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "1.0"
+    }
+
+    buildTypes {
+        release {
+            signingConfig signingConfigs.debug
+        }
+    }
+}
+
+flutter {
+    source '../..'
+}
+""")
+
+    create_file("android/build.gradle", """buildscript {
+    ext.kotlin_version = '1.9.20'
+    repositories {
+        google()
+        mavenCentral()
+    }
+
+    dependencies {
+        classpath "com.android.tools.build:gradle:8.1.0"
+        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:\$kotlin_version"
+    }
+}
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.buildDir = '../build'
+subprojects {
+    project.buildDir = "\${rootProject.buildDir}/\${project.name}"
+}
+
+tasks.register("clean", Delete) {
+    delete rootProject.buildDir
+}
+""")
+
+    # ==================== iOS CONFIG ====================
+    create_file("ios/Runner/Info.plist", """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>TaskTone</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.example.tasktone</string>
+    
+    <key>NSMicrophoneUsageDescription</key>
+    <string>TaskTone needs access to your microphone for voice notes and speech-to-text</string>
+    
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>TaskTone uses speech recognition to convert your voice to text</string>
+    
+    <key>UIBackgroundModes</key>
+    <array>
+        <string>audio</string>
+        <string>processing</string>
+        <string>remote-notification</string>
+    </array>
+</dict>
+</plist>
+""")
+
+    # ==================== CI/CD ====================
+    create_file(".github/workflows/flutter_ci.yml", """name: Flutter CI
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+
+jobs:
+  test:
+    name: Test & Analyze
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.19.0'
+          channel: 'stable'
+      
+      - name: Get dependencies
+        run: flutter pub get
+      
+      - name: Analyze code
+        run: flutter analyze
+      
+      - name: Run tests
+        run: flutter test --coverage
+      
+      - name: Upload coverage
+        uses: codecov/codecov-action@v3
+        with:
+          files: ./coverage/lcov.info
+          fail_ci_if_error: false
+""")
+
+    # ==================== CONFIG FILES ====================
+    create_file("analysis_options.yaml", """include: package:flutter_lints/flutter.yaml
+
+linter:
+  rules:
+    - prefer_const_constructors
+    - prefer_final_fields
+    - avoid_print
+    - avoid_unnecessary_containers
+    - prefer_single_quotes
+""")
+
+    create_file(".gitignore", """.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+build/
+*.g.dart
+*.freezed.dart
+coverage/
+*.lcov
+android/key.properties
+*.jks
+*.keystore
+.DS_Store
+.idea/
+*.iml
+""")
+
+    # ==================== README ====================
+    create_file("README.md", """# TaskTone
+
+Production-ready Flutter TODO app with timers, voice notes, and speech-to-text.
+
+## Features
+
+- ✅ CRUD operations for daily tasks
+- ⏱️ Countdown timers with notifications
+- 🎤 Voice notes recording (AAC/M4A)
+- 🗣️ Speech-to-Text (Arabic & English)
+- 🔔 High-priority notifications with wake lock
+- 🌓 Material 3 theming (light/dark)
+- 🌐 Localization (EN/AR)
+- 💾 Offline persistence (SQLite)
+
+## Getting Started
+
+### Installation
+
+1. Clone the repository
+   ```bash
+   git clone https://github.com/yourusername/tasktone.git
+   cd tasktone
